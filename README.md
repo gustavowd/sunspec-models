@@ -26,12 +26,75 @@ Add this to your `Cargo.toml`:
 sunspec-models = "*"
 ```
 
-### Cargo Features
+## Typed models
 
+Each model has its own fields, using the underlying SunSpec register types.
+Models are stored in order in `Models`; the SunSpec signature and end marker
+are added automatically.
 
-#### Examples
+```rust
+use sunspec_models::models::{Model, Model1, Model213, Models};
 
+let common = Model1 {
+    mn: "Manufacturer".into(),
+    md: "Meter".into(),
+    ..Default::default()
+};
+let meter = Model213 { hz: 60.05, a: 12.5, ..Default::default() };
+let mut models = Models { models: vec![common.into(), meter.into()] };
 
+if let Model::Model213(meter) = &mut models.models[1] {
+    meter.hz = 60.0;
+}
+
+let registers = models.to_registers()?;
+# Ok::<(), sunspec_models::models::Error>(())
+```
+
+Field names are the original SunSpec names converted to lowercase, with `.`
+replaced by `_`. Defaults use the existing model definitions and SunSpec
+unimplemented values. Values are raw register values: scale factors are not
+automatically applied.
+
+### Repeating blocks
+
+Models with repeating blocks have a `blocks` vector. The register count and
+block offsets are computed from its length:
+
+```rust
+use sunspec_models::models::{Model, Model160, Model160Block};
+
+let mut model = Model160::default();
+model.blocks.push(Model160Block { dca: 125, ..Default::default() });
+model.blocks.push(Model160Block { dca: 130, ..Default::default() });
+let registers = Model::from(model).to_registers()?;
+assert_eq!(registers[8], 2); // N
+# Ok::<(), sunspec_models::models::Error>(())
+```
+
+For models 160 and 403, `N` is derived from `blocks.len()`. Other count
+points, such as `NCrv`, remain explicit fields and must be kept consistent
+with the application configuration. Blocks initially contain no entries.
+
+### Modbus access and metadata
+
+`Models::read_registers` and `Models::write_registers` use absolute register
+addresses starting at 40000. Writes must cover whole writable points within
+one model and are atomic; invalid addresses, read-only points, partial points,
+invalid strings and oversized models return an error. Application code can
+still update read-only points directly; the access flag controls Modbus writes.
+
+`Model::point_info()` reports each point's original name and SunSpec type,
+offset, length, write access and mandatory status. A mandatory status of `None` means the
+available definition does not specify it. Mandatory points remain represented
+even when their values have not yet been initialized. Optional points also
+retain their defined positions; they do not automatically shorten a fixed
+block. Their defaults may be the corresponding SunSpec unimplemented value.
+Repeated blocks, on the other hand, change the model length.
+
+This is a breaking change from the previous `Model::new` / `update_data` API.
+Model definitions in `model-definitions` are used during compilation to
+generate typed structures and repeated blocks.
 
 ## License
 

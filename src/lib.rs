@@ -1,3 +1,8 @@
+#[path = "models/mod.rs"]
+#[cfg(test)]
+#[allow(dead_code)]
+mod legacy;
+#[path = "typed_models.rs"]
 pub mod models;
 pub mod utils;
 pub mod types;
@@ -5,7 +10,7 @@ pub mod types;
 
 #[cfg(test)]
 mod tests {
-    use crate::models::{SunspecModels, Models, Model, SunspecID};
+    use crate::legacy::{SunspecModels, Models, Model, SunspecID};
     use crate::types::{SunspecTypes, DataTypes};
 
     #[test]

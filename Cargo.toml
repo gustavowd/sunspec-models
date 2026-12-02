@@ -1,21 +1,23 @@
 [package]
 name = "sunspec-models"
 description = "Sunspec Models library - may be used with any modbus library"
-version = "0.5.26"
+version = "0.6.0"
 authors = [
     "Gustavo Weber Denardin <gustavo.denardin@gmail.com>"
 ]
 license = "Apache-2.0"
 readme = "README.md"
 keywords = ["modbus", "sunspec", "smartgrid"]
-homepage = "https://github.com/gustavowd/sunspec-models"
 repository = "https://github.com/gustavowd/sunspec-models"
-include = ["src", "CHANGELOG.md", "README.md", "LICENSES"]
+include = ["src", "build.rs", "model-definitions", "CHANGELOG.md", "README.md", "LICENSES"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+
+[build-dependencies]
+roxmltree = "0.21.2"
 
 
 [workspace]

@@ -1,0 +1,15 @@
+use super::*;
+
+pub fn model{{ id }}() -> Model {
+    let mut ret = Model {
+        start_addr: 0,
+        end_addr: 0,
+        model_number: {{ id }},
+        qtd: {{ length }},
+        update: false,
+        data: Vec::new(),
+    };
+    {% for point in points %}ret.data.push(DataTypes::Sunspec{{ point.type_upper }}(Point { name: "{{ point.id }}", offset: {{ point.offset }}+2, length: {{ point.length }}, write_access: {{ point.write_access }}, value: {{ point.value }} } ));
+    {% endfor %}
+    ret
+}

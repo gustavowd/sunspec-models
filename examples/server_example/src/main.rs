@@ -11,15 +11,14 @@ use futures_time::prelude::*;
 use pkcs8::der::Decode;
 use rustls_pemfile::{certs, pkcs8_private_keys, ec_private_keys};
 use rustls::server::WebPkiClientVerifier;
-use sunspec_models::models::{Models, Model, SunspecModels, SUNSPEC_INIT_ADDR};
-use sunspec_models::types::{SunspecTypes, DataTypes};
+use sunspec_models::models::{Error as ModelError, Model, Model1, Model701, Model702, Model704, Model705, Models};
 use tokio::net::TcpListener;
 use tokio_modbus::{
     prelude::*,
     server::tcp::Server
 };
 use tokio_rustls::rustls;
-use pki_types::{CertificateDer, PrivateKeyDer};
+use pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::TlsAcceptor;
 use tokio::sync::Mutex;
 use ini::Ini;
@@ -34,54 +33,84 @@ fn load_certs(path: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
 }
 
 fn load_keys(path: &Path, password: Option<&str>) -> io::Result<PrivateKeyDer<'static>> {
-    let expected_tag = match &password {
-        Some(_) => "ENCRYPTED PRIVATE KEY",
-        None => "PRIVATE KEY",
-    };
-
-    if expected_tag.eq("PRIVATE KEY") {
+    if let Some(password) = password {
+        let content = std::fs::read(path)?;
+        decrypt_key(&content, password)
+    } else {
         let content = std::fs::read(path)?;
         if content.starts_with("-----BEGIN EC PRIVATE KEY".as_bytes()) {
             ec_private_keys(&mut BufReader::new(File::open(path)?))
             .next()
-            .unwrap()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing EC private key"))?
             .map(Into::into)
         }else{
             pkcs8_private_keys(&mut BufReader::new(File::open(path)?))
             .next()
-            .unwrap()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing PKCS#8 private key"))?
             .map(Into::into)
         }
-    } else {
-        let content = std::fs::read(path)?;
-        let mut iter = pem::parse_many(content)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?
-            .into_iter()
-            .filter(|x| x.tag() == expected_tag)
-            .map(|x| x.contents().to_vec());
+    }
+}
 
-        match iter.next() {
-            Some(key) => match password {
-                Some(password) => {
-                    let encrypted =
-                        pkcs8::EncryptedPrivateKeyInfo::from_der(&key).map_err(|err| {
-                            io::Error::new(io::ErrorKind::InvalidData, err.to_string())
-                        })?;
-                    let decrypted = encrypted.decrypt(password).map_err(|err| {
-                        io::Error::new(io::ErrorKind::InvalidData, err.to_string())
-                    })?;
-                    let key = decrypted.as_bytes().to_vec();
-                    match rustls_pemfile::read_one_from_slice(&key).expect("cannot parse private key .pem file") {
-                        Some((rustls_pemfile::Item::Pkcs1Key(key), _keys)) => io::Result::Ok(key.into()),
-                        Some((rustls_pemfile::Item::Pkcs8Key(key), _keys)) => io::Result::Ok(key.into()),
-                        Some((rustls_pemfile::Item::Sec1Key(key), _keys)) => io::Result::Ok(key.into()),
-                        _ => io::Result::Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid key")),
-                    }
-                }
-                None => io::Result::Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid key")),
-            },
-            None => io::Result::Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid key")),
-        }
+fn decrypt_key(content: &[u8], password: &str) -> io::Result<PrivateKeyDer<'static>> {
+    let key = pem::parse_many(content)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
+        .into_iter()
+        .find(|key| key.tag() == "ENCRYPTED PRIVATE KEY")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing encrypted private key"))?;
+    let encrypted = pkcs8::EncryptedPrivateKeyInfoRef::from_der(key.contents())
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    let decrypted = encrypted
+        .decrypt(password)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    Ok(PrivatePkcs8KeyDer::from(decrypted.as_bytes().to_vec()).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pkcs8::{pkcs5::pbes2::Parameters, PrivateKeyInfoRef};
+    use std::{
+        io::Write,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn encrypted_pkcs8_loads_and_rejects_wrong_password() {
+        let mut der = vec![
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        der.extend([0u8; 32]);
+        let key = PrivateKeyInfoRef::try_from(der.as_slice()).unwrap();
+        let params =
+            Parameters::generate_pbkdf2_sha256_aes256cbc(1000, &[1; 16], [2; 16]).unwrap();
+        let encrypted = key.encrypt_with_params(params, "correct").unwrap();
+        let pem = pem::encode(&pem::Pem::new("ENCRYPTED PRIVATE KEY", encrypted.as_bytes()));
+
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir()
+            .join(format!("sunspec-key-{}-{unique}.pem", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(pem.as_bytes()).unwrap();
+        drop(file);
+        let loaded = load_keys(&path, Some("correct"));
+        let wrong_password = load_keys(&path, Some("wrong"));
+        let plain_pem = pem::encode(&pem::Pem::new("PRIVATE KEY", der.clone()));
+        std::fs::write(&path, plain_pem).unwrap();
+        let plain = load_keys(&path, None);
+        std::fs::remove_file(&path).unwrap();
+
+        let loaded = loaded.unwrap();
+        assert!(matches!(loaded, PrivateKeyDer::Pkcs8(_)));
+        assert_eq!(loaded.secret_der(), der);
+        assert!(wrong_password.is_err());
+        assert_eq!(plain.unwrap().secret_der(), der);
+        assert!(decrypt_key(b"not PEM", "correct").is_err());
     }
 }
 
@@ -108,78 +137,37 @@ impl tokio_modbus::server::Service for Service {
     {
         let res = match req.request.clone() {
             Request::ReadHoldingRegisters(addr, cnt) => {
-                let mut start_addr = 0;
-                let mut registers: Vec<u16> = Vec::new();
-                let mut end_addr: u16 = 0;
-
                 futures::executor::block_on(async {
                     let models = self.data.lock()
                         .timeout(futures_time::time::Duration::from_millis(50))
-                        .await;
-                    if let Ok(models) = models {
-                        if (SUNSPEC_INIT_ADDR..SUNSPEC_INIT_ADDR + 2).contains(&addr) {
-                            registers = models.id.into();
-                            start_addr = SUNSPEC_INIT_ADDR;
-                        }else {
-                            for model in models.models.iter() {
-                                if (addr >= model.start_addr) && (addr < model.end_addr) {
-                                    let model_tmp = model.clone();
-                                    registers = Vec::<u16>::from(model_tmp);
-                                    start_addr = model.start_addr;
-                                }
-                            }
-                        }
-                        end_addr = models.models[models.models.len()-1].end_addr;
-                        drop(models);
-                    }
-                });
-
-                if addr >= SUNSPEC_INIT_ADDR && (addr + cnt) <= end_addr {
-                    let registers = &registers[(addr-start_addr) as usize..(cnt+(addr-start_addr)) as usize];
-                    Ok(Response::ReadHoldingRegisters(registers.to_vec()))
-                }else {
-                    Err(ExceptionCode::IllegalDataAddress)
-                }
+                        .await
+                        .map_err(|_| ExceptionCode::ServerDeviceBusy)?;
+                    models.read_registers(addr, cnt)
+                        .map(Response::ReadHoldingRegisters)
+                        .map_err(model_error)
+                })
             },
             Request::WriteMultipleRegisters(addr, regs) => {
-                let mut end_addr: u16 = 0;
                 futures::executor::block_on(async {
-                    let models = self.data.lock()
+                    let mut models = self.data.lock()
                         .timeout(futures_time::time::Duration::from_millis(50))
-                        .await;
-                    if let Ok(models) = models {
-                        end_addr = models.models[models.models.len()-1].end_addr;
-                        drop(models);
-                    }
-                });
-                if addr >= SUNSPEC_INIT_ADDR && (addr + regs.len() as u16) <= end_addr {
-                    println!("Write Multiple Registers - Addr: {} - cnt: {} - regs: {:?}", addr, regs.len(), regs);
-                    futures::executor::block_on(async {
-                        let models = self.data.lock()
-                            .timeout(futures_time::time::Duration::from_millis(50))
-                            .await;
-                        if let Ok(mut models) = models {
-                            for model in models.models.iter_mut() {
-                                if (addr >= model.start_addr) && (addr <= (model.end_addr)) {
-                                    let regs_vec = regs.to_vec();
-                                    let mut model_tmp = Model::from((regs_vec, addr, regs.len() as u16, &model.clone()));
-                                    model_tmp.update = true;
-                                    *model = model_tmp;
-                                    //println!("{:?}", model);
-                                }
-                            }
-                            drop(models);
-                        }
-                    });
-
-                    Ok(Response::WriteMultipleRegisters(addr,regs.len() as u16))
-                }else {
-                    Err(ExceptionCode::IllegalDataAddress)
-                }
+                        .await
+                        .map_err(|_| ExceptionCode::ServerDeviceBusy)?;
+                    models.write_registers(addr, &regs).map_err(model_error)?;
+                    Ok(Response::WriteMultipleRegisters(addr, regs.len() as u16))
+                })
             },
             _ => Err(ExceptionCode::IllegalFunction)
         };
         future::ready(res)
+    }
+}
+
+fn model_error(error: ModelError) -> ExceptionCode {
+    match error {
+        ModelError::InvalidAddress | ModelError::ReadOnlyPoint(_) => ExceptionCode::IllegalDataAddress,
+        ModelError::PartialPoint | ModelError::InvalidString(_) => ExceptionCode::IllegalDataValue,
+        ModelError::LengthOverflow | ModelError::InvalidLayout(_) => ExceptionCode::ServerDeviceFailure,
     }
 }
 
@@ -193,12 +181,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let data: Arc<Mutex<Models>> = Arc::new(Mutex::new(Models::new()));
     let mut new_model = data.lock().await;
-    new_model.models.push(Model::new(1));
-    new_model.models.push(Model::new(701));
-    new_model.models.push(Model::new(702));
-    new_model.models.push(Model::new(704));
-    new_model.models.push(Model::new(705));
-    new_model.models.push(Model::new(65535));
+    new_model.models.push(Model1::default().into());
+    new_model.models.push(Model701::default().into());
+    new_model.models.push(Model702::default().into());
+    new_model.models.push(Model704::default().into());
+    new_model.models.push(Model705::default().into());
 
     let conf_file = Ini::load_from_file("conf/inverter.ini");
 
@@ -278,39 +265,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     
-    if let Some(idx) = new_model.get_model_index(1) {
-        new_model.models[idx].update_data("Mn", &DataTypes::new_string(&manufactor));
-        new_model.models[idx].update_data("Md", &DataTypes::new_string(&inverter_model));
+    for model in &mut new_model.models {
+        match model {
+            Model::Model1(model) => {
+                model.mn = manufactor.clone();
+                model.md = inverter_model.clone();
+            }
+            Model::Model701(model) => {
+                model_701_create_data(model);
+                model.w = 10234;
+                model.totwhinj = 235678;
+            }
+            Model::Model702(model) => {
+                model_702_create_data(model);
+                model.wmaxrtg = wmaxrtg;
+                model.wovrextrtg = woverextrtg;
+                model.wovrextrtgpf = woverextrtgpf;
+                model.wundextrtg = wundextrtg;
+                model.wundextrtgpf = wundextrtgpf;
+                model.vamaxrtg = vamaxrtg;
+                model.varmaxinjrtg = varmaxinjrtg;
+                model.varmaxabsrtg = varmaxabsrtg;
+                model.vnomrtg = vnomrtg;
+            }
+            Model::Model704(model) => model_704_create_data(model),
+            Model::Model705(model) => model_705_create_data(model),
+            _ => {}
+        }
     }
-
-    if let Some(idx) = new_model.get_model_index(701) {
-        model_701_create_data(&mut new_model.models[idx]);
-        new_model.models[idx].update_data("W", &DataTypes::new_i16(10234));
-        new_model.models[idx].update_data("TotWhInj", &DataTypes::new_u64(235678));
-    }
-
-    if let Some(idx) = new_model.get_model_index(702) {
-        model_702_create_data(&mut new_model.models[idx]);
-        new_model.models[idx].update_data("WMaxRtg", &DataTypes::new_u16(wmaxrtg));
-        new_model.models[idx].update_data("WOvrExtRtg", &DataTypes::new_u16(woverextrtg));
-        new_model.models[idx].update_data("WOvrExtRtgPF", &DataTypes::new_u16(woverextrtgpf));
-        new_model.models[idx].update_data("WUndExtRtg", &DataTypes::new_u16(wundextrtg));
-        new_model.models[idx].update_data("WUndExtRtgPF", &DataTypes::new_u16(wundextrtgpf));
-        new_model.models[idx].update_data("VAMaxRtg", &DataTypes::new_u16(vamaxrtg));
-        new_model.models[idx].update_data("VarMaxInjRtg", &DataTypes::new_u16(varmaxinjrtg));
-        new_model.models[idx].update_data("VarMaxAbsRtg", &DataTypes::new_u16(varmaxabsrtg));
-        new_model.models[idx].update_data("VNomRtg", &DataTypes::new_u16(vnomrtg));
-    }
-
-    if let Some(idx) = new_model.get_model_index(704) {
-        model_704_create_data(&mut new_model.models[idx]);
-    }
-
-    if let Some(idx) = new_model.get_model_index(705) {
-        model_705_create_data(&mut new_model.models[idx]);
-    }
-
-    new_model.compute_addr();
+    new_model.to_registers()?;
     drop(new_model);
 
     tokio::select! {
@@ -350,8 +333,8 @@ async fn server_context(socket_addr: SocketAddr, data: Arc<Mutex<Models>>) -> an
         let config = tokio_rustls::rustls::ServerConfig::builder_with_provider(
             CryptoProvider {
                 cipher_suites:
-                vec![provider::cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256],
-                kx_groups: vec![provider::kx_group::SECP256R1],
+                vec![provider::cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256],      // chipher suite
+                kx_groups: vec![provider::kx_group::SECP256R1],                             // key exchange algorithm
                 ..provider::default_provider()
             }
             .into()

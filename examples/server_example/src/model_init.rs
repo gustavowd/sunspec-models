@@ -1,92 +1,79 @@
-use sunspec_models::models::{Model, SunspecModels};
-use sunspec_models::types::{DataTypes, SunspecTypes};
+use sunspec_models::models::{Model701, Model702, Model704, Model705};
 
-#[allow(unused)]
-pub fn model_701_create_data(model701: &mut Model) {
-	// update model data
-	model701.update_data("A_SF", &DataTypes::new_i16(-1));
-	model701.update_data("V_SF", &DataTypes::new_i16(-1));
-	model701.update_data("Hz_SF", &DataTypes::new_i16(-2));
-	model701.update_data("PF_SF", &DataTypes::new_i16(-3));
-	model701.update_data("TotWh_SF", &DataTypes::new_i16(0));
-	model701.update_data("TotVarh_SF", &DataTypes::new_i16(0));
-	model701.update_data("Tmp_SF", &DataTypes::new_i16(-1));
-	model701.update_data("W_SF", &DataTypes::new_i16(1));
-	model701.update_data("VA_SF", &DataTypes::new_i16(1));
-	model701.update_data("Var_SF", &DataTypes::new_i16(1));
-
-	// Zero phase voltages
-	model701.update_data("VL1", &DataTypes::new_u16(0));
-	model701.update_data("VL2", &DataTypes::new_u16(0));
-	model701.update_data("VL3", &DataTypes::new_u16(0));
-
-	// define three phase inverter
-	model701.update_data("ACType", &DataTypes::new_u16(2));
+pub fn model_701_create_data(model: &mut Model701) {
+    model.a_sf = -1;
+    model.v_sf = -1;
+    model.hz_sf = -2;
+    model.pf_sf = -3;
+    model.totwh_sf = 0;
+    model.totvarh_sf = 0;
+    model.tmp_sf = -1;
+    model.w_sf = 1;
+    model.va_sf = 1;
+    model.var_sf = 1;
+    model.vl1 = 0;
+    model.vl2 = 0;
+    model.vl3 = 0;
+    model.actype = 2;
 }
 
-
-#[allow(unused)]
-pub fn model_702_create_data(model702: &mut Model) {
-	// update scale factor
-	model702.update_data("W_SF", &DataTypes::new_i16(1));
-	model702.update_data("VA_SF", &DataTypes::new_i16(1));
-	model702.update_data("Var_SF", &DataTypes::new_i16(1));
-	model702.update_data("PF_SF", &DataTypes::new_i16(-3));
-	model702.update_data("V_SF", &DataTypes::new_i16(0));
-	model702.update_data("A_SF", &DataTypes::new_i16(0));  
+pub fn model_702_create_data(model: &mut Model702) {
+    model.w_sf = 1;
+    model.va_sf = 1;
+    model.var_sf = 1;
+    model.pf_sf = -3;
+    model.v_sf = 0;
+    model.a_sf = 0;
 }
 
-pub fn model_704_create_data(model704: &mut Model) {
-	model704.update_data("WMaxLimPctEna",&DataTypes::new_u16(0));
-	model704.update_data("WSetEna",&DataTypes::new_u16(0));
-	model704.update_data("PFWInjEna",&DataTypes::new_u16(0));
-	model704.update_data("VarSetEna",&DataTypes::new_u16(0));
-	
-	model704.update_data("WMaxLimPct", &DataTypes::new_u16(1100));
-	model704.update_data("WSet", &DataTypes::new_i32(0));
-	model704.update_data("WSetPct", &DataTypes::new_i16(0));
-	model704.update_data("WSetMod", &DataTypes::new_u16(0));	// default mode: Active Power As Max Percent
-	model704.update_data("DERCtlAC.PFWInj.PF", &DataTypes::new_u16(1000));
-	model704.update_data("DERCtlAC.PFWInj.Ext", &DataTypes::new_u16(0));
-	model704.update_data("VarSet", &DataTypes::new_i32(0));
-	model704.update_data("VarSetPct", &DataTypes::new_i16(0));
-	model704.update_data("VarSetMod", &DataTypes::new_u16(0)); // default mode: Reactive Power As Watt Max Pct
-
-	model704.update_data("WSet_SF", &DataTypes::new_i16(1));
-	model704.update_data("VarSet_SF", &DataTypes::new_i16(1));
-	model704.update_data("PF_SF", &DataTypes::new_i16(-3));
-	model704.update_data("WMaxLimPct_SF", &DataTypes::new_i16(-1));
-	model704.update_data("WSetPct_SF", &DataTypes::new_i16(-1));
-	model704.update_data("VarSetPct_SF", &DataTypes::new_i16(-1));
+pub fn model_704_create_data(model: &mut Model704) {
+    model.wmaxlimpctena = 0;
+    model.wsetena = 0;
+    model.pfwinjena = 0;
+    model.varsetena = 0;
+    model.wmaxlimpct = 1100;
+    model.wset = 0;
+    model.wsetpct = 0;
+    model.wsetmod = 0;
+    model.derctlac_pfwinj_pf = 1000;
+    model.derctlac_pfwinj_ext = 0;
+    model.varset = 0;
+    model.varsetpct = 0;
+    model.varsetmod = 0;
+    model.wset_sf = 1;
+    model.varset_sf = 1;
+    model.pf_sf = -3;
+    model.wmaxlimpct_sf = -1;
+    model.wsetpct_sf = -1;
+    model.varsetpct_sf = -1;
 }
 
-pub fn model_705_create_data(model705: &mut Model){
-	model705.update_data("Ena", &DataTypes::new_u16(0));
-	model705.update_data("NPt",&DataTypes::new_u16(10));
-	model705.update_data("NCrv",&DataTypes::new_u16(1));
-	model705.update_data("DERVoltVar.Crv.Pt.ActPt",&DataTypes::new_u16(10));
-	model705.update_data("DERVoltVar.Crv.Pt.DeptRef", &DataTypes::new_u16(3));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P1", &DataTypes::new_u16(1000) );
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P1",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P2" , &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P2",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P3", &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P3",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P4" , &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P4",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P5" , &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P5",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P6" , &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P6",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P7" , &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P7",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P8" , &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P8",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P9" , &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P9",&DataTypes::new_i16(0));
-	model705.update_data("DERVoltVar.Crv.Pt.V_P10", &DataTypes::new_u16(1000));
-	model705.update_data("DERVoltVar.Crv.Pt.Var_P10",&DataTypes::new_i16(0));
-
-	model705.update_data("V_SF", &DataTypes::new_i16(0));
-	model705.update_data("DeptRef_SF", &DataTypes::new_i16(0));
+pub fn model_705_create_data(model: &mut Model705) {
+    model.ena = 0;
+    model.npt = 10;
+    model.ncrv = 1;
+    model.dervoltvar_crv_pt_actpt = 10;
+    model.dervoltvar_crv_pt_deptref = 3;
+    model.dervoltvar_crv_pt_v_p1 = 1000;
+    model.dervoltvar_crv_pt_var_p1 = 0;
+    model.dervoltvar_crv_pt_v_p2 = 1000;
+    model.dervoltvar_crv_pt_var_p2 = 0;
+    model.dervoltvar_crv_pt_v_p3 = 1000;
+    model.dervoltvar_crv_pt_var_p3 = 0;
+    model.dervoltvar_crv_pt_v_p4 = 1000;
+    model.dervoltvar_crv_pt_var_p4 = 0;
+    model.dervoltvar_crv_pt_v_p5 = 1000;
+    model.dervoltvar_crv_pt_var_p5 = 0;
+    model.dervoltvar_crv_pt_v_p6 = 1000;
+    model.dervoltvar_crv_pt_var_p6 = 0;
+    model.dervoltvar_crv_pt_v_p7 = 1000;
+    model.dervoltvar_crv_pt_var_p7 = 0;
+    model.dervoltvar_crv_pt_v_p8 = 1000;
+    model.dervoltvar_crv_pt_var_p8 = 0;
+    model.dervoltvar_crv_pt_v_p9 = 1000;
+    model.dervoltvar_crv_pt_var_p9 = 0;
+    model.dervoltvar_crv_pt_v_p10 = 1000;
+    model.dervoltvar_crv_pt_var_p10 = 0;
+    model.v_sf = 0;
+    model.deptref_sf = 0;
 }
