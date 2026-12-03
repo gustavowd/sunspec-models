@@ -128,35 +128,76 @@ fn xml_field(point: roxmltree::Node<'_, '_>, base: u16, legacy: &[Field]) -> Fie
     }
 }
 
-fn emit_struct(out: &mut String, name: &str, fields: &[Field], repeated: bool) {
+fn emit_struct(out: &mut String, name: &str, fields: &[Field], repeated: bool, embedded: bool) {
     let mut names = HashSet::new();
-    writeln!(out, "#[derive(Debug, Clone)] pub struct {name} {{").unwrap();
+    let generic = if embedded && repeated {
+        "<const N: usize>"
+    } else {
+        ""
+    };
+    writeln!(out, "#[derive(Debug, Clone)] pub struct {name}{generic} {{").unwrap();
     for f in fields {
         assert!(
             names.insert(&f.ident),
             "duplicate field {} in {name}",
             f.ident
         );
+        let ty = if embedded && f.ty == "String" {
+            format!("heapless::String<{}>", usize::from(f.length) * 2)
+        } else {
+            f.ty.to_owned()
+        };
         writeln!(
             out,
             "/// SunSpec point `{}`.\npub {}: {},",
-            f.name, f.ident, f.ty
+            f.name, f.ident, ty
         )
         .unwrap();
     }
     if repeated {
-        writeln!(out, "pub blocks: Vec<{name}Block>,").unwrap();
+        let blocks = if embedded {
+            format!("heapless::Vec<{name}Block, N>")
+        } else {
+            format!("Vec<{name}Block>")
+        };
+        writeln!(out, "pub blocks: {blocks},").unwrap();
     }
+    let impl_generic = if embedded && repeated {
+        "<const N: usize>"
+    } else {
+        ""
+    };
+    let type_generic = if embedded && repeated { "<N>" } else { "" };
     writeln!(
         out,
-        "}}\nimpl Default for {name} {{ fn default() -> Self {{ Self {{"
+        "}}\nimpl{impl_generic} Default for {name}{type_generic} {{ fn default() -> Self {{ Self {{"
     )
     .unwrap();
     for f in fields {
-        writeln!(out, "{}: {},", f.ident, f.default).unwrap();
+        let default = if embedded && f.ty == "String" {
+            if f.default == "String::new()" {
+                "heapless::String::new()".to_owned()
+            } else {
+                let value = f
+                    .default
+                    .strip_suffix(".to_owned()")
+                    .expect("string default");
+                format!(
+                    "heapless::String::try_from({value}).expect(\"string default exceeds point capacity\")"
+                )
+            }
+        } else {
+            f.default.clone()
+        };
+        writeln!(out, "{}: {},", f.ident, default).unwrap();
     }
     if repeated {
-        writeln!(out, "blocks: Vec::new(),").unwrap();
+        writeln!(
+            out,
+            "blocks: {}::new(),",
+            if embedded { "heapless::Vec" } else { "Vec" }
+        )
+        .unwrap();
     }
     writeln!(out, "}} }} }}").unwrap();
 }
@@ -169,6 +210,7 @@ fn visit(out: &mut String, fields: &[Field], prefix: &str, mutable: bool, base: 
 }
 
 fn main() {
+    let embedded = std::env::var_os("CARGO_FEATURE_STD").is_none();
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/models");
     println!("cargo:rerun-if-changed=src/types.rs");
@@ -250,14 +292,30 @@ fn main() {
         } else {
             None
         };
-        let name = format!("Model{id}");
-        emit_struct(&mut out, &name, &fields, repeated);
-        if repeated {
-            emit_struct(&mut out, &format!("{name}Block"), &block_fields, false);
+        if embedded {
+            fields.sort_by_key(|field| field.offset);
+            block_fields.sort_by_key(|field| field.offset);
         }
+        let name = format!("Model{id}");
+        emit_struct(&mut out, &name, &fields, repeated, embedded);
+        if repeated {
+            emit_struct(
+                &mut out,
+                &format!("{name}Block"),
+                &block_fields,
+                false,
+                embedded,
+            );
+        }
+        let impl_generic = if embedded && repeated {
+            "<const N: usize>"
+        } else {
+            ""
+        };
+        let type_generic = if embedded && repeated { "<N>" } else { "" };
         writeln!(
             out,
-            "impl ModelData for {name} {{ fn number(&self) -> u16 {{ {id} }}"
+            "impl{impl_generic} ModelData for {name}{type_generic} {{ fn number(&self) -> u16 {{ {id} }}"
         )
         .unwrap();
         if repeated {
@@ -274,9 +332,17 @@ fn main() {
             "fn visit(&self, f: &mut dyn FnMut(PointInfo, &dyn RegisterValue)) {{"
         )
         .unwrap();
-        visit(&mut out, &fields, "self.", false, "0");
         if let Some(n) = count {
+            let split = if embedded {
+                fields.partition_point(|field| field.offset < n.offset)
+            } else {
+                fields.len()
+            };
+            visit(&mut out, &fields[..split], "self.", false, "0");
             writeln!(out, "let count = self.blocks.len() as u16; f(PointInfo {{ name: \"N\", offset: {}, length: 1, writable: false, mandatory: {:?}, sunspec_type: {:?} }}, &count);", n.offset, n.mandatory, n.sunspec_type).unwrap();
+            visit(&mut out, &fields[split..], "self.", false, "0");
+        } else {
+            visit(&mut out, &fields, "self.", false, "0");
         }
         if repeated {
             writeln!(
@@ -300,43 +366,63 @@ fn main() {
         }
         writeln!(out, "}} }}").unwrap();
     }
-    writeln!(out, "#[derive(Debug, Clone)] pub enum Model {{").unwrap();
-    for id in &ids {
-        writeln!(out, "Model{id}(Model{id}),").unwrap();
+    if !embedded {
+        writeln!(out, "#[derive(Debug, Clone)] pub enum Model {{").unwrap();
+        for id in &ids {
+            writeln!(out, "Model{id}(Model{id}),").unwrap();
+        }
+        writeln!(out, "}}").unwrap();
+        for id in &ids {
+            writeln!(out, "impl From<Model{id}> for Model {{ fn from(value: Model{id}) -> Self {{ Self::Model{id}(value) }} }}").unwrap();
+        }
+        writeln!(
+            out,
+            "impl Model {{ fn data(&self) -> &dyn ModelData {{ match self {{"
+        )
+        .unwrap();
+        for id in &ids {
+            writeln!(out, "Self::Model{id}(v) => v,").unwrap();
+        }
+        writeln!(
+            out,
+            "}} }} fn data_mut(&mut self) -> &mut dyn ModelData {{ match self {{"
+        )
+        .unwrap();
+        for id in &ids {
+            writeln!(out, "Self::Model{id}(v) => v,").unwrap();
+        }
+        writeln!(out, "}} }} }}").unwrap();
+        writeln!(
+            out,
+            "#[cfg(test)] #[test] fn generated_default_layouts() {{"
+        )
+        .unwrap();
+        for id in &ids {
+            writeln!(out, "Model::from(Model{id}::default()).to_registers().unwrap_or_else(|e| panic!(\"model {id}: {{e}}\"));").unwrap();
+        }
+        for id in &repeated_ids {
+            writeln!(out, "{{ let mut model = Model{id}::default(); model.blocks.push(Model{id}Block::default()); model.blocks.push(Model{id}Block::default()); Model::from(model).to_registers().unwrap_or_else(|e| panic!(\"model {id} repeated: {{e}}\")); }}").unwrap();
+        }
+        writeln!(out, "}}").unwrap();
+    } else {
+        writeln!(
+            out,
+            "#[cfg(test)] #[test] fn generated_default_layouts() {{"
+        )
+        .unwrap();
+        for id in &ids {
+            let generic = if repeated_ids.contains(id) {
+                "::<2>"
+            } else {
+                ""
+            };
+            writeln!(out, "Model{id}{generic}::default().register_count().unwrap_or_else(|e| panic!(\"model {id}: {{e}}\"));").unwrap();
+        }
+        for id in &repeated_ids {
+            writeln!(out, "{{ let mut model = Model{id}::<2>::default(); model.blocks.push(Model{id}Block::default()).unwrap(); model.blocks.push(Model{id}Block::default()).unwrap(); model.register_count().unwrap_or_else(|e| panic!(\"model {id} repeated: {{e}}\")); }}").unwrap();
+        }
+        writeln!(out, "}}").unwrap();
     }
-    writeln!(out, "}}").unwrap();
-    for id in &ids {
-        writeln!(out, "impl From<Model{id}> for Model {{ fn from(value: Model{id}) -> Self {{ Self::Model{id}(value) }} }}").unwrap();
-    }
-    writeln!(
-        out,
-        "impl Model {{ fn data(&self) -> &dyn ModelData {{ match self {{"
-    )
-    .unwrap();
-    for id in &ids {
-        writeln!(out, "Self::Model{id}(v) => v,").unwrap();
-    }
-    writeln!(
-        out,
-        "}} }} fn data_mut(&mut self) -> &mut dyn ModelData {{ match self {{"
-    )
-    .unwrap();
-    for id in &ids {
-        writeln!(out, "Self::Model{id}(v) => v,").unwrap();
-    }
-    writeln!(out, "}} }} }}").unwrap();
-    writeln!(
-        out,
-        "#[cfg(test)] #[test] fn generated_default_layouts() {{"
-    )
-    .unwrap();
-    for id in &ids {
-        writeln!(out, "Model::from(Model{id}::default()).to_registers().unwrap_or_else(|e| panic!(\"model {id}: {{e}}\"));").unwrap();
-    }
-    for id in &repeated_ids {
-        writeln!(out, "{{ let mut model = Model{id}::default(); model.blocks.push(Model{id}Block::default()); model.blocks.push(Model{id}Block::default()); Model::from(model).to_registers().unwrap_or_else(|e| panic!(\"model {id} repeated: {{e}}\")); }}").unwrap();
-    }
-    writeln!(out, "}}").unwrap();
     let path = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("typed_models.rs");
     std::fs::write(path, out).unwrap();
 }

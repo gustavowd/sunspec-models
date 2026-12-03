@@ -1,14 +1,25 @@
+#![cfg_attr(not(feature = "std"), no_std)]
+
+#[cfg(all(not(feature = "std"), not(feature = "heapless")))]
+compile_error!("no_std requires the `heapless` feature; enable it with `features = [\"heapless\"]`");
+
 #[path = "models/mod.rs"]
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 #[allow(dead_code)]
 mod legacy;
 #[path = "typed_models.rs"]
+#[cfg(feature = "std")]
 pub mod models;
+#[path = "embedded.rs"]
+#[cfg(all(not(feature = "std"), feature = "heapless"))]
+pub mod models;
+#[cfg(feature = "std")]
 pub mod utils;
+#[cfg(feature = "std")]
 pub mod types;
 
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod tests {
     use crate::legacy::{SunspecModels, Models, Model, SunspecID};
     use crate::types::{SunspecTypes, DataTypes};

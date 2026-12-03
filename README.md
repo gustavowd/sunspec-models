@@ -26,6 +26,54 @@ Add this to your `Cargo.toml`:
 sunspec-models = "*"
 ```
 
+### Embedded / `no_std`
+
+Disable the default `std` feature and enable `heapless` to use the
+allocation-free API, for example with Embassy:
+
+```toml
+[dependencies]
+sunspec-models = { version = "0.6", default-features = false, features = ["heapless"] }
+```
+
+This mode needs neither `alloc` nor a global allocator. Strings and repeating
+blocks use `heapless` storage; each string's capacity is its SunSpec point
+length in bytes, and repeating models take a const generic specifying the
+maximum number of blocks. `push` and `push_str` return errors when full.
+Choose capacities with the available RAM and stack in mind.
+
+The embedded API differs from the default `std` API: `Model` is a trait,
+`Models` borrows the individual models, and register reads use caller-owned
+buffers. The default `std` API is unchanged. For example:
+
+```rust,ignore
+use sunspec_models::models::{Model, Model1, Model160, Model160Block, Models};
+
+let mut common = Model1::default();
+common.mn.push_str("Manufacturer").unwrap();
+let mut mppt = Model160::<2>::default();
+mppt.blocks.push(Model160Block { dca: 125, ..Default::default() }).unwrap();
+
+let mut entries: [&mut dyn Model; 2] = [&mut common, &mut mppt];
+let mut models = Models { models: &mut entries };
+let mut response = [0u16; 4];
+models.read_registers(40000, &mut response)?;
+assert_eq!(&response[..2], &[0x5375, 0x6e53]);
+# Ok::<(), sunspec_models::models::Error>(())
+```
+
+Use `to_registers(&mut buffer)` for a complete representation; it returns
+`Error::BufferTooSmall` if the buffer is insufficient. `read_registers` fills
+exactly the supplied slice, and `write_registers` validates complete writable
+points before making changes. Model methods use offsets including the model
+header, while `Models` methods use absolute Modbus addresses starting at
+40000. Point metadata is visited through `point_info` without allocating.
+The legacy `types` and `utils` modules are available only with `std`.
+
+Cargo unifies features across the dependency graph: make sure no other
+dependency enables this crate's `std` feature in the embedded build. If both
+`std` and `heapless` are enabled, the `std` API is selected.
+
 ## Typed models
 
 Each model has its own fields, using the underlying SunSpec register types.
