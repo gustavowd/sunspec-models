@@ -104,6 +104,12 @@ replaced by `_`. Defaults use the existing model definitions and SunSpec
 unimplemented values. Values are raw register values: scale factors are not
 automatically applied.
 
+Each model also has an `update` flag, initialized to `false`, for application
+or gateway state. It is not encoded in Modbus registers and is not changed
+automatically by register writes. In the `std` API, use
+`Model::is_update()` and `Model::set_update(bool)`; in the embedded API, these
+methods are available on the `Model` trait.
+
 ### Repeating blocks
 
 Models with repeating blocks have a `blocks` vector. The register count and

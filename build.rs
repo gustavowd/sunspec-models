@@ -128,7 +128,14 @@ fn xml_field(point: roxmltree::Node<'_, '_>, base: u16, legacy: &[Field]) -> Fie
     }
 }
 
-fn emit_struct(out: &mut String, name: &str, fields: &[Field], repeated: bool, embedded: bool) {
+fn emit_struct(
+    out: &mut String,
+    name: &str,
+    fields: &[Field],
+    repeated: bool,
+    embedded: bool,
+    update_flag: bool,
+) {
     let mut names = HashSet::new();
     let generic = if embedded && repeated {
         "<const N: usize>"
@@ -153,6 +160,9 @@ fn emit_struct(out: &mut String, name: &str, fields: &[Field], repeated: bool, e
             f.name, f.ident, ty
         )
         .unwrap();
+    }
+    if update_flag {
+        writeln!(out, "pub update: bool,").unwrap();
     }
     if repeated {
         let blocks = if embedded {
@@ -190,6 +200,9 @@ fn emit_struct(out: &mut String, name: &str, fields: &[Field], repeated: bool, e
             f.default.clone()
         };
         writeln!(out, "{}: {},", f.ident, default).unwrap();
+    }
+    if update_flag {
+        writeln!(out, "update: false,").unwrap();
     }
     if repeated {
         writeln!(
@@ -297,7 +310,7 @@ fn main() {
             block_fields.sort_by_key(|field| field.offset);
         }
         let name = format!("Model{id}");
-        emit_struct(&mut out, &name, &fields, repeated, embedded);
+        emit_struct(&mut out, &name, &fields, repeated, embedded, true);
         if repeated {
             emit_struct(
                 &mut out,
@@ -305,6 +318,7 @@ fn main() {
                 &block_fields,
                 false,
                 embedded,
+                false,
             );
         }
         let impl_generic = if embedded && repeated {
@@ -318,6 +332,13 @@ fn main() {
             "impl{impl_generic} ModelData for {name}{type_generic} {{ fn number(&self) -> u16 {{ {id} }}"
         )
         .unwrap();
+        if embedded {
+            writeln!(
+                out,
+                "fn update_flag(&self) -> bool {{ self.update }} fn set_update_flag(&mut self, update: bool) {{ self.update = update; }}"
+            )
+            .unwrap();
+        }
         if repeated {
             writeln!(out, "fn length(&self) -> Result<u16, Error> {{ let count = u16::try_from(self.blocks.len()).map_err(|_| Error::LengthOverflow)?; count.checked_mul({block_length}).and_then(|v| v.checked_add({fixed_length})).ok_or(Error::LengthOverflow) }}").unwrap();
         } else {
@@ -377,7 +398,23 @@ fn main() {
         }
         writeln!(
             out,
-            "impl Model {{ fn data(&self) -> &dyn ModelData {{ match self {{"
+            "impl Model {{ pub fn is_update(&self) -> bool {{ match self {{"
+        )
+        .unwrap();
+        for id in &ids {
+            writeln!(out, "Self::Model{id}(v) => v.update,").unwrap();
+        }
+        writeln!(
+            out,
+            "}} }} pub fn set_update(&mut self, update: bool) {{ match self {{"
+        )
+        .unwrap();
+        for id in &ids {
+            writeln!(out, "Self::Model{id}(v) => v.update = update,").unwrap();
+        }
+        writeln!(
+            out,
+            "}} }} fn data(&self) -> &dyn ModelData {{ match self {{"
         )
         .unwrap();
         for id in &ids {

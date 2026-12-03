@@ -294,6 +294,23 @@ mod tests {
     }
 
     #[test]
+    fn update_flag_is_manual_and_not_encoded() {
+        let mut model = Model::from(Model1::default());
+        let registers = model.to_registers().unwrap();
+
+        assert!(!model.is_update());
+        model.set_update(true);
+        assert!(model.is_update());
+        assert_eq!(model.to_registers().unwrap(), registers);
+
+        if let Model::Model1(model) = model {
+            assert!(model.update);
+        } else {
+            panic!("wrong model")
+        }
+    }
+
+    #[test]
     fn repeated_blocks_are_independent_and_set_count() {
         let mut model = Model160::default();
         model.blocks.push(Model160Block {

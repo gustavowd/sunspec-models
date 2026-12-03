@@ -162,6 +162,8 @@ impl<const N: usize> RegisterValue for heapless::String<N> {
 
 trait ModelData {
     fn number(&self) -> u16;
+    fn update_flag(&self) -> bool;
+    fn set_update_flag(&mut self, update: bool);
     fn length(&self) -> Result<u16, Error>;
     fn visit(&self, f: &mut dyn FnMut(PointInfo, &dyn RegisterValue));
     fn visit_mut(&mut self, f: &mut dyn FnMut(PointInfo, &mut dyn RegisterValue));
@@ -172,6 +174,8 @@ include!(concat!(env!("OUT_DIR"), "/typed_models.rs"));
 /// A model that can be stored behind a reference without allocating.
 pub trait Model {
     fn number(&self) -> u16;
+    fn is_update(&self) -> bool;
+    fn set_update(&mut self, update: bool);
     /// Model length including its two-register header.
     fn register_count(&self) -> Result<usize, Error>;
     fn point_info(&self, visitor: &mut dyn FnMut(PointInfo)) -> Result<(), Error>;
@@ -208,6 +212,14 @@ fn validate_layout<T: ModelData>(model: &T) -> Result<usize, Error> {
 impl<T: ModelData> Model for T {
     fn number(&self) -> u16 {
         ModelData::number(self)
+    }
+
+    fn is_update(&self) -> bool {
+        ModelData::update_flag(self)
+    }
+
+    fn set_update(&mut self, update: bool) {
+        ModelData::set_update_flag(self, update);
     }
 
     fn register_count(&self) -> Result<usize, Error> {
@@ -403,6 +415,9 @@ mod tests {
     #[test]
     fn collection_reads_and_writes_across_models() {
         let mut common = Model1::default();
+        assert!(!common.is_update());
+        common.set_update(true);
+        assert!(common.is_update());
         common.mn.push_str("Sun").unwrap();
         let mut controls = Model704::default();
         let mut entries: [&mut dyn Model; 2] = [&mut common, &mut controls];
